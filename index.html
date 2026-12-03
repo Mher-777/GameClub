@@ -1260,7 +1260,8 @@
     </div>
 
     <script>
-        const STORAGE_KEY = 'gameclub_full_v6';
+        const STORAGE_KEY = 'gameclub_full_v7';
+        const LEGACY_STORAGE_KEY = 'gameclub_full_v6';
         
         let state = {
             pricePerHour: 1000,
@@ -1280,24 +1281,45 @@
 
         // === ИНИЦИАЛИЗАЦИЯ ===
         function init() {
-            const saved = localStorage.getItem(STORAGE_KEY);
+            let saved = localStorage.getItem(STORAGE_KEY);
+            let isMigration = false;
+
+            // Если нового ключа нет — пробуем взять старый
+            if (!saved) {
+                const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+                if (legacy) {
+                    saved = legacy;
+                    isMigration = true;
+                }
+            }
+
             if (saved) {
                 try {
                     state = JSON.parse(saved);
-                    
+
+                    // === МИГРАЦИЯ/ВОССТАНОВЛЕНИЕ ВСЕХ ПОЛЕЙ ===
+                    if (!state.tableTennis) {
+                        state.tableTennis = { isBusy: false, status: 'free', startTime: null, elapsedSeconds: 0 };
+                    }
                     if (!state.currentShift) {
                         state.currentShift = { startDate: new Date().toISOString(), sessions: [] };
                     }
+                    if (!Array.isArray(state.currentShift.sessions)) {
+                        state.currentShift.sessions = [];
+                    }
                     if (!state.shiftHistory) state.shiftHistory = [];
-                    if (!state.currentShift.sessions) state.currentShift.sessions = [];
                     if (!state.bookings) state.bookings = [];
-                    
+                    if (!Array.isArray(state.computers)) state.computers = [];
+                    if (!Array.isArray(state.barItems)) state.barItems = [];
+                    if (typeof state.pricePerHour !== 'number') state.pricePerHour = 1000;
+
+                    // Восстанавливаем таймеры
                     const table = state.tableTennis;
-                if (table && table.isBusy && table.startTime && table.status !== 'paused') {
-                    table.elapsedSeconds = Math.floor((Date.now() - table.startTime) / 1000);
-                    startTableTimer();
-                }
-                state.computers.forEach((pc, index) => {
+                    if (table && table.isBusy && table.startTime && table.status !== 'paused') {
+                        table.elapsedSeconds = Math.floor((Date.now() - table.startTime) / 1000);
+                        startTableTimer();
+                    }
+                    state.computers.forEach((pc, index) => {
                         if (!pc.barItems) pc.barItems = [];
                         if (!pc.status) pc.status = pc.isBusy ? 'busy' : 'free';
                         if (pc.isBusy && pc.startTime && pc.status !== 'paused') {
@@ -1305,6 +1327,15 @@
                             startTimerInterval(index);
                         }
                     });
+
+                    // Сохраняем уже в новом ключе, чтобы миграция применилась навсегда
+                    if (isMigration) {
+                        saveState();
+                        // Старый ключ оставляем нетронутым — на всякий случай
+                        console.log('✅ Миграция v6 → v7 выполнена, статистика сохранена');
+                    } else {
+                        saveState();
+                    }
                 } catch (e) {
                     console.error("Ошибка загрузки, сброс...", e);
                     createDefaultState();
@@ -1312,6 +1343,7 @@
             } else {
                 createDefaultState();
             }
+
             updateUI();
             startBookingsChecker();
         }
