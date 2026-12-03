@@ -743,8 +743,9 @@
             }
 
             .price-info {
-                font-size: 13px;
+                font-size: 12px;
                 text-align: right;
+                line-height: 1.5;
             }
 
             .btn-close-shift {
@@ -1263,6 +1264,7 @@
         
         let state = {
             pricePerHour: 1000,
+            tableTennis: { isBusy: false, status: 'free', startTime: null, elapsedSeconds: 0 },
             computers: [],
             barItems: [],
             currentShift: {
@@ -1290,7 +1292,12 @@
                     if (!state.currentShift.sessions) state.currentShift.sessions = [];
                     if (!state.bookings) state.bookings = [];
                     
-                    state.computers.forEach((pc, index) => {
+                    const table = state.tableTennis;
+                if (table && table.isBusy && table.startTime && table.status !== 'paused') {
+                    table.elapsedSeconds = Math.floor((Date.now() - table.startTime) / 1000);
+                    startTableTimer();
+                }
+                state.computers.forEach((pc, index) => {
                         if (!pc.barItems) pc.barItems = [];
                         if (!pc.status) pc.status = pc.isBusy ? 'busy' : 'free';
                         if (pc.isBusy && pc.startTime && pc.status !== 'paused') {
@@ -1312,6 +1319,7 @@
         function createDefaultState() {
             state = {
                 pricePerHour: 1000,
+                tableTennis: { isBusy: false, status: 'free', startTime: null, elapsedSeconds: 0 },
                 computers: [
                     { id: 1, name: 'ПК #1', isBusy: false, status: 'free', startTime: null, elapsedSeconds: 0, barItems: [] },
                     { id: 2, name: 'ПК #2', isBusy: false, status: 'free', startTime: null, elapsedSeconds: 0, barItems: [] },
@@ -1336,6 +1344,7 @@
         function saveState() {
             const stateToSave = {
                 pricePerHour: state.pricePerHour,
+                tableTennis: state.tableTennis,
                 computers: state.computers.map(pc => ({
                     id: pc.id, name: pc.name, isBusy: pc.isBusy, status: pc.status,
                     startTime: pc.startTime, elapsedSeconds: pc.elapsedSeconds, barItems: pc.barItems
@@ -1389,6 +1398,143 @@
 
         function calculateCost(totalSeconds) {
             return Math.round((totalSeconds / 3600) * state.pricePerHour);
+        }
+
+        const TABLE_TENNIS_PRICE_PER_HOUR = 1000;
+
+        function calculateTableCost(totalSeconds) {
+            return Math.round((totalSeconds / 3600) * TABLE_TENNIS_PRICE_PER_HOUR);
+        }
+
+        // === ТЕННИСНЫЙ СТОЛ: отдельная сессия и отдельный таймер ===
+        function renderTableTennis() {
+            const existing = document.getElementById('table-tennis-card');
+            if (existing) existing.remove();
+
+            const grid = document.getElementById('pc-grid');
+            const card = document.createElement('div');
+            const table = state.tableTennis;
+            card.id = 'table-tennis-card';
+            card.className = `card ${table.isBusy ? 'busy' : ''} ${table.status === 'paused' ? 'paused' : ''}`;
+            card.style.borderStyle = 'dashed';
+
+            if (table.isBusy) {
+                const paused = table.status === 'paused';
+                card.innerHTML = `
+                    <div class="pc-title">🏓 Теннисный стол</div>
+                    <div class="pc-status">Статус: ${paused ? '⏸ На паузе' : 'Занят'}</div>
+                    <div class="display-area" id="table-display">${formatTime(table.elapsedSeconds)}</div>
+                    <div class="cost-area" id="table-cost">Игра: ${calculateTableCost(table.elapsedSeconds)} ֏</div>
+                    <div class="bar-cost-area">Тариф: ${TABLE_TENNIS_PRICE_PER_HOUR} ֏ / час</div>
+                    <div class="btn-group">
+                        ${paused
+                            ? '<button class="action-btn btn-resume" onclick="resumeTableSession()">▶ Продолжить</button>'
+                            : '<button class="action-btn btn-pause" onclick="pauseTableSession()">⏸ Пауза</button>'}
+                        <button class="action-btn btn-stop" onclick="stopTableSession()">⏹ Завершить</button>
+                    </div>`;
+            } else {
+                card.innerHTML = `
+                    <div class="pc-title">🏓 Теннисный стол</div>
+                    <div class="pc-status">Статус: Свободен</div>
+                    <div class="display-area">--:--:--</div>
+                    <div class="cost-area">0 ֏</div>
+                    <div class="bar-cost-area">Тариф: ${TABLE_TENNIS_PRICE_PER_HOUR} ֏ / час</div>
+                    <div class="btn-group">
+                        <button class="action-btn btn-start" onclick="startTableSession()">▶ Начать</button>
+                    </div>`;
+            }
+            grid.appendChild(card);
+        }
+
+        function startTableSession() {
+            const table = state.tableTennis;
+            if (table.isBusy) return;
+            table.isBusy = true;
+            table.status = 'busy';
+            table.startTime = Date.now();
+            table.elapsedSeconds = 0;
+            saveState();
+            renderTableTennis();
+            startTableTimer();
+        }
+
+        function startTableTimer() {
+            const table = state.tableTennis;
+            if (table.timerInterval) clearInterval(table.timerInterval);
+            table.timerInterval = setInterval(() => {
+                if (!table.isBusy || !table.startTime || table.status === 'paused') return;
+                table.elapsedSeconds = Math.floor((Date.now() - table.startTime) / 1000);
+                const display = document.getElementById('table-display');
+                const cost = document.getElementById('table-cost');
+                if (display && cost) {
+                    display.textContent = formatTime(table.elapsedSeconds);
+                    cost.textContent = `Игра: ${calculateTableCost(table.elapsedSeconds)} ֏`;
+                }
+                if (table.elapsedSeconds % 60 === 0) saveState();
+            }, 1000);
+        }
+
+        function pauseTableSession() {
+            const table = state.tableTennis;
+            if (!table.isBusy || table.status === 'paused') return;
+            if (table.timerInterval) clearInterval(table.timerInterval);
+            table.status = 'paused';
+            table.startTime = null;
+            saveState();
+            renderTableTennis();
+        }
+
+        function resumeTableSession() {
+            const table = state.tableTennis;
+            if (!table.isBusy || table.status !== 'paused') return;
+            table.startTime = Date.now() - table.elapsedSeconds * 1000;
+            table.status = 'busy';
+            saveState();
+            renderTableTennis();
+            startTableTimer();
+        }
+
+        function stopTableSession() {
+            const table = state.tableTennis;
+            if (!table.isBusy) return;
+            if (table.timerInterval) clearInterval(table.timerInterval);
+
+            const duration = table.elapsedSeconds;
+            const gameCost = calculateTableCost(duration);
+            const timeString = formatTime(duration);
+            const endTime = new Date().toISOString();
+
+            if (!state.currentShift.sessions) state.currentShift.sessions = [];
+            state.currentShift.sessions.push({
+                type: 'table-tennis',
+                pcName: 'Теннисный стол',
+                pcId: 'table-tennis',
+                duration,
+                gameCost,
+                barCost: 0,
+                total: gameCost,
+                barItems: [],
+                endTime
+            });
+
+            currentReceiptData = {
+                pcName: 'Теннисный стол',
+                time: timeString,
+                gameCost,
+                barCost: 0,
+                total: gameCost,
+                barItems: [],
+                date: endTime
+            };
+
+            table.isBusy = false;
+            table.status = 'free';
+            table.startTime = null;
+            table.elapsedSeconds = 0;
+            table.timerInterval = null;
+            saveState();
+            renderTableTennis();
+            showReceipt({ name: 'Теннисный стол', barItems: [] }, timeString, gameCost, 0, gameCost);
         }
 
         function calculateBarCost(pc) {
@@ -1448,7 +1594,7 @@
         }
 
         function updateUI() {
-            document.getElementById('header-price').textContent = `Тариф: ${state.pricePerHour} ֏ / час`;
+            document.getElementById('header-price').textContent = `ПК: ${state.pricePerHour} ֏/ч · 🏓 Стол: ${TABLE_TENNIS_PRICE_PER_HOUR} ֏/ч`;
             document.getElementById('setting-price').value = state.pricePerHour;
             
             if (state.currentShift && state.currentShift.startDate) {
@@ -1550,6 +1696,7 @@
                 }
                 grid.appendChild(card);
             });
+            renderTableTennis();
         }
 
         // === ТАЙМЕР ===
@@ -2399,10 +2546,12 @@
         // === ЗАКРЫТИЕ СМЕНЫ ===
         function openCloseShiftModal() {
             const busyPCs = state.computers.filter(pc => pc.isBusy);
-            if (busyPCs.length > 0) {
+            if (busyPCs.length > 0 || state.tableTennis.isBusy) {
+                const busyNames = busyPCs.map(p => p.name);
+                if (state.tableTennis.isBusy) busyNames.push('Теннисный стол');
                 showConfirm(
                     "Нельзя закрыть смену", 
-                    `Есть ${busyPCs.length} занятых ПК: ${busyPCs.map(p => p.name).join(', ')}. Сначала завершите все сессии.`, 
+                    `Есть активные сессии: ${busyNames.join(', ')}. Сначала завершите все сессии.`, 
                     null, 
                     "Понятно"
                 );
